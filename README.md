@@ -1,6 +1,6 @@
 # Same Person Detector
 
-**Contributors:** [Ysoni18](https://github.com/Ysoni18) · [TDodhia-py](https://github.com/TDodhia-py)
+**Contributors:** [TDodhia-py](https://github.com/TDodhia-py) · [Ysoni18](https://github.com/Ysoni18)
 
 Upload a face photo, pick a target person, and a fine-tuned ResNet50 estimates how likely it is that the photo shows that person.
 
