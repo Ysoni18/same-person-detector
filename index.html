@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Same Person Detector</title>
+<!-- ONNX Runtime Web: runs the exported model in the browser (WebAssembly). Pin a version once everything works. -->
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+<style>
+*{box-sizing:border-box} body{margin:0;font-family:Inter,system-ui,sans-serif;background:#F7F8FA;color:#0F172A}
+header{background:#fff;border-bottom:1px solid #E2E8F0}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+header .wrap{padding:16px 24px;font-weight:700;font-size:18px}
+h1{font-size:40px;line-height:1.1;margin:48px 0 12px;letter-spacing:-.02em}
+.sub{color:#475569;font-size:18px;margin:0 0 24px;max-width:640px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:24px;padding-bottom:40px}
+.card{background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:28px;display:flex;flex-direction:column;gap:20px}
+.card h2{margin:0;font-size:20px}
+#drop{border:2px dashed #94A3B8;border-radius:12px;padding:36px 20px;text-align:center;background:#F8FAFC;color:#475569}
+#drop.over{border-color:#2F4FDD;background:#EEF2FF}
+button{min-height:46px;border-radius:10px;font-family:inherit;font-weight:600;font-size:16px;cursor:pointer}
+.primary{border:0;background:#2F4FDD;color:#fff}
+.primary:disabled{opacity:.5;cursor:not-allowed}
+.sec{border:1px solid #CBD5E1;background:#fff;color:#0F172A;padding:0 20px;margin-top:10px}
+label{font-size:14px;font-weight:600}
+select,input[type=range]{min-height:44px;width:100%}
+select{border:1px solid #CBD5E1;border-radius:10px;padding:0 12px;background:#fff}
+.row{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+#preview{width:160px;height:160px;border-radius:12px;background:#E2E8F0;display:flex;align-items:center;justify-content:center;font-size:13px;color:#475569;text-align:center}
+#badge{display:inline-block;padding:6px 14px;border-radius:999px;font-weight:600;background:#E2E8F0;color:#475569}
+.bar{height:12px;border-radius:6px;background:#E2E8F0}.bar div{height:12px;border-radius:6px;transition:width .4s}
+.lbl{display:flex;justify-content:space-between;font-size:14px;font-weight:500;margin-bottom:6px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;border-top:1px solid #E2E8F0;padding-top:16px;font-size:13px;color:#475569}
+.stats strong{display:block;color:#0F172A;font-size:15px}
+footer{border-top:1px solid #E2E8F0;background:#fff;padding:24px;font-size:14px;color:#475569}
+</style>
+</head>
+<body>
+<header><div class="wrap">Same Person Detector</div></header>
+<div class="wrap">
+<h1>Is this the person you are looking for?</h1>
+<p class="sub">Upload a photo and the model tells you how likely it is that it shows the target person.</p>
+<div class="grid">
+ <div class="card">
+  <h2>1. Upload a photo</h2>
+  <div id="drop">Drag a photo here<br><small>JPG or PNG, one face per photo</small><br>
+   <button class="sec" onclick="document.getElementById('file').click()">Browse files</button>
+   <input id="file" type="file" accept="image/*" hidden></div>
+  <div><label for="target">Target person</label>
+   <select id="target"></select></div>
+  <div><label for="thr" id="thrlabel">Match threshold: 0.50</label>
+   <input id="thr" type="range" min="0" max="100" value="50"></div>
+  <button class="primary" id="go" disabled>Check photo</button>
+ </div>
+ <div class="card">
+  <h2>2. Result</h2>
+  <div class="row"><div id="preview">[ UPLOADED PHOTO ]</div>
+   <div><span id="badge">Loading models…</span>
+   <p style="color:#475569;margin:10px 0 0">Target person: <strong id="tname" style="color:#0F172A">-</strong></p></div></div>
+  <div><div class="lbl"><span>Target person</span><span id="p1">-</span></div>
+   <div class="bar"><div id="b1" style="width:0;background:#2F4FDD"></div></div></div>
+  <div><div class="lbl"><span>Someone else</span><span id="p0">-</span></div>
+   <div class="bar"><div id="b0" style="width:0;background:#64748B"></div></div></div>
+  <div class="stats"><div>Model<strong>ResNet50</strong></div>
+   <div>Threshold<strong id="thrstat">0.50</strong></div>
+   <div>Test recall<strong id="recall">-</strong></div></div>
+ </div>
+</div></div>
+<footer>The model runs entirely in your browser: photos never leave your device. Only use photos you have permission to use.</footer>
+<script>
+const $ = id => document.getElementById(id);
+let manifest = null, file = null, prob = null;
+const sessions = new Map();          // target id -> Promise<InferenceSession>, keeps the 3 most recent
+ort.env.wasm.numThreads = 1;         // GitHub Pages can't enable multi-threaded WASM, so don't ask for it
+
+function badge(text, bg = '#E2E8F0', fg = '#475569') {
+  const b = $('badge'); b.textContent = text; b.style.background = bg; b.style.color = fg;
+}
+
+function getSession(id) {
+  if (!sessions.has(id)) {
+    const t = manifest.targets.find(t => t.id === id);
+    const p = ort.InferenceSession.create(t.file, { executionProviders: ['wasm'] });
+    p.catch(() => sessions.delete(id));   // allow a retry if the download failed
+    if (sessions.size >= 3) sessions.delete(sessions.keys().next().value);
+    sessions.set(id, p);
+  }
+  return sessions.get(id);
+}
+
+// Same preprocessing as eval_tf in the notebook: resize to 224x224, scale to 0-1, normalize, CHW order.
+async function toTensor(f) {
+  const S = manifest.input_size, n = S * S;
+  const bmp = await createImageBitmap(f);
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, S, S);
+  bmp.close();
+  const px = ctx.getImageData(0, 0, S, S).data, out = new Float32Array(3 * n);
+  const [m0, m1, m2] = manifest.mean, [s0, s1, s2] = manifest.std;
+  for (let i = 0; i < n; i++) {
+    out[i]         = (px[4 * i]     / 255 - m0) / s0;
+    out[n + i]     = (px[4 * i + 1] / 255 - m1) / s1;
+    out[2 * n + i] = (px[4 * i + 2] / 255 - m2) / s2;
+  }
+  return new ort.Tensor('float32', out, [1, 3, S, S]);
+}
+
+function render() {
+  if (prob === null) return;
+  const match = prob >= $('thr').value / 100;
+  match ? badge('Match', '#DCFCE7', '#166534') : badge('Not a match', '#FEE2E2', '#991B1B');
+  $('p1').textContent = (prob * 100).toFixed(1) + '%'; $('p0').textContent = ((1 - prob) * 100).toFixed(1) + '%';
+  $('b1').style.width = prob * 100 + '%'; $('b0').style.width = (1 - prob) * 100 + '%';
+}
+
+function resetResult() {
+  prob = null;
+  $('p1').textContent = '-'; $('p0').textContent = '-';
+  $('b1').style.width = '0'; $('b0').style.width = '0';
+  badge(file ? 'Ready to check' : 'Waiting for a photo');
+}
+
+function setFile(f) {
+  file = f; $('go').disabled = !manifest;
+  $('preview').innerHTML = ''; $('preview').style.background = 'url(' + URL.createObjectURL(f) + ') center/cover';
+  resetResult();
+}
+
+$('file').onchange = e => e.target.files[0] && setFile(e.target.files[0]);
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); e.dataTransfer.files[0] && setFile(e.dataTransfer.files[0]); };
+
+$('thr').oninput = () => {
+  const v = ($('thr').value / 100).toFixed(2);
+  $('thrlabel').textContent = 'Match threshold: ' + v; $('thrstat').textContent = v; render();
+};
+
+$('target').onchange = () => {
+  const t = manifest.targets.find(t => t.id === $('target').value);
+  $('tname').textContent = t.id; $('recall').textContent = t.recall || 'n/a';
+  resetResult();
+  getSession(t.id).catch(() => {});   // start downloading the model in the background
+};
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    const id = $('target').value;
+    badge('Loading model…');
+    const s = await getSession(id);
+    badge('Checking…');
+    const out = await s.run({ [s.inputNames[0]]: await toTensor(file) });
+    const logit = out[s.outputNames[0]].data[0];
+    prob = 1 / (1 + Math.exp(-logit));
+    render();
+  } catch (e) {
+    console.error(e); badge('Something went wrong: ' + (e.message || e), '#FEE2E2', '#991B1B');
+  }
+  $('go').disabled = false;
+};
+
+fetch('models/models.json')
+  .then(r => { if (!r.ok) throw new Error('models/models.json not found'); return r.json(); })
+  .then(m => {
+    manifest = m;
+    $('target').innerHTML = m.targets.map(t => `<option value="${t.id}">${t.id}</option>`).join('');
+    $('thr').value = Math.round((m.threshold ?? 0.5) * 100); $('thr').oninput();
+    $('go').disabled = !file;
+    $('target').onchange();
+  })
+  .catch(e => badge('Could not load models: ' + e.message, '#FEE2E2', '#991B1B'));
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+# training data and full checkpoints stay out of the repo
+data/
+train/
+*.pt
+*.pth
+*.fp32.onnx
+*.onnx.data
+
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store

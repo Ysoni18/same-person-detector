@@ -1,0 +1,28 @@
+{
+  "input_size": 224,
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "threshold": 0.5,
+  "targets": [
+    {
+      "id": "n000011",
+      "file": "models/n000011.fp16.onnx",
+      "recall": "80%",
+      "fpr": "1.5%"
+    },
+    {
+      "id": "n000024",
+      "file": "models/n000024.fp16.onnx",
+      "recall": "76%",
+      "fpr": "0.0%"
+    }
+  ]
+}
